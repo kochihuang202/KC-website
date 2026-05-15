@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>互動式注音轉換器</title>
+    <!-- 引入 Tailwind CSS 以進行快速美觀的排版 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 pinyin-pro 庫來將漢字轉成拼音，再由我們的邏輯轉為注音 -->
+    <script src="https://unpkg.com/pinyin-pro"></script>
+    <style>
+        /* 針對注音標示的優化樣式 */
+        .word-block {
+            display: inline-flex;
+            align-items: stretch; /* 讓字格與注音格等高 */
+            margin-right: 6px;
+            margin-bottom: 12px;
+        }
+        .char-box {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 3.5rem;
+            height: 3.5rem;
+            border: 2px solid #64748b; /* 字的格子外框 */
+            font-family: 'BiauKai', 'DFKai-SB', 'Kaiti TC', '微軟正黑體', sans-serif; /* 標楷體更符合生字簿風格 */
+            font-size: 2rem;
+            color: #1e293b;
+            background-color: #fff;
+            /* 模擬生字簿的十字輔助虛線 */
+            background-image: 
+                linear-gradient(to right, transparent 49%, rgba(148, 163, 184, 0.3) 49%, rgba(148, 163, 184, 0.3) 51%, transparent 51%),
+                linear-gradient(to bottom, transparent 49%, rgba(148, 163, 184, 0.3) 49%, rgba(148, 163, 184, 0.3) 51%, transparent 51%);
+        }
+        .zhuyin-box {
+            position: relative; /* 關鍵：設定為相對定位，讓聲調可以絕對定位在內部 */
+            display: flex;
+            align-items: center; 
+            justify-content: center;
+            width: 2.2rem; 
+            padding-right: 0.4rem; /* 將注音本體稍微向左推，留空間給右邊的聲調 */
+            border: 2px solid #64748b; /* 注音的格子外框 */
+            border-left: none; /* 與中文字格子相連 */
+            background-color: #fff;
+        }
+        .zy-chars {
+            writing-mode: vertical-rl; 
+            text-orientation: upright; /* 關鍵：強制注音符號保持正向，保證「ㄧ」是橫線 */
+            font-size: 0.8rem;
+            color: #334155; 
+            letter-spacing: 1px;
+            font-family: '微軟正黑體', 'Microsoft JhengHei', sans-serif;
+        }
+        .zy-tone {
+            position: absolute; /* 關鍵：絕對定位，鎖死在格子內部 */
+            right: 3px;         /* 距離右邊框 3px */
+            top: 50%;
+            transform: translateY(-50%); /* 垂直置中 */
+            font-size: 0.8rem;
+            color: #334155;
+            line-height: 1;
+            font-family: '微軟正黑體', 'Microsoft JhengHei', sans-serif;
+        }
+        .output-box {
+            min-height: 150px;
+            line-height: 1.5; 
+            padding: 1.5rem;
+            background-color: #f8fafc; /* 給外框一個底色讓白格子更明顯 */
+        }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen text-gray-800 font-sans p-4 sm:p-8">
+
+    <div class="max-w-3xl mx-auto">
+        <!-- 標題區域 -->
+        <div class="text-center mb-8">
+            <h1 class="text-3xl sm:text-4xl font-bold text-indigo-600 mb-2">✨ 漢字轉注音神器</h1>
+            <p class="text-gray-500">輸入任何中文字，按鈕一按立刻帶上注音標示！</p>
+        </div>
+
+        <!-- 互動卡片區 -->
+        <div class="bg-white rounded-2xl shadow-xl overflow-hidden">
+            <div class="p-6 sm:p-8">
+                <!-- 輸入區 -->
+                <label for="inputText" class="block text-sm font-semibold text-gray-700 mb-2">請輸入中文字：</label>
+                <textarea 
+                    id="inputText" 
+                    rows="4" 
+                    class="w-full border border-gray-300 rounded-xl p-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition resize-none text-lg"
+                    placeholder="例如：今天天氣真好，想出去走走！"
+                ></textarea>
+
+                <!-- 按鈕 -->
+                <button 
+                    id="convertBtn" 
+                    class="mt-4 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-xl shadow-lg transition duration-200 ease-in-out transform hover:-translate-y-1 focus:outline-none focus:ring-4 focus:ring-indigo-300"
+                >
+                    確定轉換
+                </button>
+            </div>
+
+            <div class="bg-indigo-50 p-6 sm:p-8 border-t border-indigo-100">
+                <h2 class="text-sm font-semibold text-indigo-800 mb-3">轉換結果：</h2>
+                <!-- 輸出區 -->
+                <div id="output" class="output-box text-xl sm:text-2xl text-gray-900 bg-white p-6 rounded-xl shadow-inner border border-indigo-100">
+                    <span class="text-gray-400 text-base">您的注音結果會顯示在這裡...</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="text-center mt-6 text-sm text-gray-400">
+            支援繁簡體中文，完美對應各種音調。
+        </div>
+    </div>
+
+    <script>
+        // 注音聲母映射
+        const initials = {
+            'b':'ㄅ', 'p':'ㄆ', 'm':'ㄇ', 'f':'ㄈ',
+            'd':'ㄉ', 't':'ㄊ', 'n':'ㄋ', 'l':'ㄌ',
+            'g':'ㄍ', 'k':'ㄎ', 'h':'ㄏ',
+            'j':'ㄐ', 'q':'ㄑ', 'x':'ㄒ',
+            'zh':'ㄓ', 'ch':'ㄔ', 'sh':'ㄕ', 'r':'ㄖ',
+            'z':'ㄗ', 'c':'ㄘ', 's':'ㄙ'
+        };
+
+        // 注音韻母映射
+        const finals = {
+            'a':'ㄚ', 'o':'ㄛ', 'e':'ㄜ', 'er':'ㄦ', 'ai':'ㄞ', 'ei':'ㄟ', 'ao':'ㄠ', 'ou':'ㄡ',
+            'an':'ㄢ', 'en':'ㄣ', 'ang':'ㄤ', 'eng':'ㄥ',
+            'i':'ㄧ', 'ia':'ㄧㄚ', 'io':'ㄧㄛ', 'ie':'ㄧㄝ', 'iai':'ㄧㄞ', 'iao':'ㄧㄠ', 'iu':'ㄧㄡ', 'iou':'ㄧㄡ', 'ian':'ㄧㄢ', 'in':'ㄧㄣ', 'iang':'ㄧㄤ', 'ing':'ㄧㄥ',
+            'u':'ㄨ', 'ua':'ㄨㄚ', 'uo':'ㄨㄛ', 'uai':'ㄨㄞ', 'ui':'ㄨㄟ', 'uei':'ㄨㄟ', 'uan':'ㄨㄢ', 'un':'ㄨㄣ', 'uen':'ㄨㄣ', 'uang':'ㄨㄤ', 'ueng':'ㄨㄥ', 'ong':'ㄨㄥ',
+            'v':'ㄩ', 've':'ㄩㄝ', 'van':'ㄩㄢ', 'vn':'ㄩㄣ', 'iong':'ㄩㄥ',
+            'ü':'ㄩ', 'üe':'ㄩㄝ', 'üan':'ㄩㄢ', 'ün':'ㄩㄣ'
+        };
+
+        /**
+         * 將漢語拼音(附數字聲調)轉換為台灣注音符號
+         */
+        function pinyinToZhuyin(pinyin) {
+            if (!pinyin || !/^[A-Za-züÜ]+[0-5]?$/.test(pinyin)) return pinyin;
+            
+            let s = pinyin.toLowerCase();
+            let tone = s.match(/\d/)?.[0] || '';
+            s = s.replace(/\d/g, ''); 
+
+            if (s.startsWith('yu')) s = s.replace(/^yu/, 'v');
+            else if (s.startsWith('yi')) s = s.replace(/^yi/, 'i');
+            else if (s.startsWith('y')) s = s.replace(/^y/, 'i');
+            else if (s.startsWith('wu')) s = s.replace(/^wu/, 'u');
+            else if (s.startsWith('w')) s = s.replace(/^w/, 'u');
+
+            if (/^[jqx]u/.test(s)) s = s.replace(/u/, 'v');
+
+            if (/^(z|c|s|zh|ch|sh|r)i$/.test(s)) s = s.replace(/i$/, '');
+
+            if (s.endsWith('ui')) s = s.replace(/ui$/, 'uei');
+            if (s.endsWith('iu')) s = s.replace(/iu$/, 'iou');
+            if (s.endsWith('un') && !s.startsWith('v')) s = s.replace(/un$/, 'uen');
+
+            let initial = '';
+            let finalPart = '';
+            const initialsList = ['zh', 'ch', 'sh', 'b', 'p', 'm', 'f', 'd', 't', 'n', 'l', 'g', 'k', 'h', 'j', 'q', 'x', 'r', 'z', 'c', 's'];
+            
+            for (let init of initialsList) {
+                if (s.startsWith(init)) {
+                    initial = initials[init];
+                    s = s.substring(init.length);
+                    break;
+                }
+            }
+            
+            finalPart = finals[s] || '';
+
+            if (!initial && !finalPart && s) return pinyin;
+
+            return {
+                zy: initial + finalPart,
+                tone: tone
+            };
+        }
+
+        /**
+         * 將半形字元（英數字、標點）轉換為全形，以完美對齊生字格子
+         */
+        function toFullWidth(str) {
+            if (!str) return '';
+            if (str === ' ') return '　'; // 半形空白轉全形
+            return str.replace(/[\u0021-\u007E]/g, function(char) {
+                return String.fromCharCode(char.charCodeAt(0) + 0xFEE0);
+            });
+        }
+
+        document.getElementById('convertBtn').addEventListener('click', () => {
+            const text = document.getElementById('inputText').value;
+            const output = document.getElementById('output');
+            
+            if (!text.trim()) {
+                output.innerHTML = '<span class="text-gray-400 text-base">請先在上方輸入中文字哦！</span>';
+                return;
+            }
+
+            output.innerHTML = '';
+
+            for (let char of text) {
+                if (char === '\n') {
+                    output.appendChild(document.createElement('br'));
+                    continue;
+                }
+
+                let zyText = '';
+                let toneChar = '';
+
+                if (/[\u4e00-\u9fa5]/.test(char)) {
+                    let pyArray = pinyinPro.pinyin(char, { toneType: 'num', type: 'array' });
+                    let py = pyArray ? pyArray[0] : '';
+                    let result = pinyinToZhuyin(py);
+
+                    if (typeof result === 'string') {
+                        zyText = result;
+                    } else {
+                        const toneMap = {'1': '', '2': 'ˊ', '3': 'ˇ', '4': 'ˋ', '5': '˙', '0': '˙'};
+                        let t = toneMap[result.tone] || '';
+                        
+                        if (t === '˙') {
+                            zyText = '˙' + result.zy;
+                        } else {
+                            zyText = result.zy;
+                            toneChar = t; 
+                        }
+                    }
+                }
+
+                // 轉換顯示的字元為全形，讓英數字與標點符號能在格子中完美置中
+                let displayChar = toFullWidth(char);
+
+                // 統一外層容器
+                let block = document.createElement('span');
+                block.className = 'word-block';
+                
+                // 中文字、英數字、標點的共同格子
+                let charSpan = document.createElement('span');
+                charSpan.className = 'char-box';
+                charSpan.textContent = displayChar.trim() === '' ? '' : displayChar;
+                block.appendChild(charSpan);
+                
+                // 注音格子
+                let col = document.createElement('span');
+                col.className = 'zhuyin-box';
+                
+                if (zyText) {
+                    let zChars = document.createElement('span');
+                    zChars.className = 'zy-chars';
+                    zChars.textContent = zyText;
+                    col.appendChild(zChars);
+                }
+
+                if (toneChar) {
+                    let zTone = document.createElement('span');
+                    zTone.className = 'zy-tone';
+                    zTone.textContent = toneChar;
+                    col.appendChild(zTone);
+                }
+                
+                block.appendChild(col);
+                output.appendChild(block);
+            }
+        });
+    </script>
+</body>
+</html>
